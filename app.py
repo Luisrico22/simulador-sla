@@ -61,4 +61,108 @@ with tab1:
 
     col1, col2, col3 = st.columns(3)
     col1.metric("Solicitudes generadas", len(dic_solicitudes))
-    col2.metric("Solicitudes que cumplieron SLA", cumpl
+    col2.metric("Solicitudes que cumplieron SLA", cumplidas_total)
+    col3.metric("Cumplimiento general", f"{pct_general:.2f} %")
+
+    st.divider()
+
+    # Gráficos del escenario
+    g1, g2 = st.columns(2)
+    with g1:
+        st.subheader("Cumplimiento obtenido vs. Meta del contrato")
+        lst_codigos = list(contratos_eval.keys())
+        arr_cumplimiento = np.array([dic_indicadores_cliente[cod]["porcentaje"] for cod in lst_codigos])
+        arr_metas = np.array([contratos_eval[cod]["meta_cumplimiento"] * 100 for cod in lst_codigos])
+        x = np.arange(len(lst_codigos))
+
+        fig1, ax1 = plt.subplots(figsize=(7, 3.6))
+        ax1.bar(x - 0.2, arr_cumplimiento, width=0.4, label="Cumplimiento obtenido", color="#2E5E8C")
+        ax1.bar(x + 0.2, arr_metas, width=0.4, label="Meta del contrato", color="#B9C7D6")
+        ax1.set_xticks(x)
+        ax1.set_xticklabels(lst_codigos)
+        ax1.set_ylabel("%")
+        ax1.set_ylim(0, 100)
+        ax1.legend(loc="upper center", bbox_to_anchor=(0.5, 1.15), ncol=2, frameon=False)
+        plt.tight_layout()
+        st.pyplot(fig1)
+
+    with g2:
+        st.subheader("Solicitudes con SLA incumplido por servicio")
+        lst_serv = list(dic_servicios.keys())
+        lst_etiquetas = [f"{s} {dic_servicios[s]}" for s in lst_serv]
+        lst_inc = [resumen["incumplimientos_servicio"][s] for s in lst_serv]
+
+        fig2, ax2 = plt.subplots(figsize=(7, 3.2))
+        ax2.barh(lst_etiquetas[::-1], lst_inc[::-1], color="#2E5E8C")
+        ax2.set_xlabel("Solicitudes con SLA incumplido")
+        plt.tight_layout()
+        st.pyplot(fig2)
+
+    # Alertas por contrato
+    st.subheader("Alertas por Contrato")
+    for cod, info in dic_indicadores_cliente.items():
+        meta_pct = contratos_eval[cod]["meta_cumplimiento"] * 100
+        nombre = contratos_eval[cod]["cliente"]
+        if info["porcentaje"] < meta_pct:
+            brecha = meta_pct - info["porcentaje"]
+            st.error(f"**ALERTA: {nombre} ({cod})** — Cumplimiento: {info['porcentaje']:.2f} % | Meta: {meta_pct:.0f} % | Brecha: {brecha:.2f} puntos")
+        else:
+            st.success(f"**CUMPLE META: {nombre} ({cod})** — Cumplimiento: {info['porcentaje']:.2f} % | Meta: {meta_pct:.0f} %")
+
+    # Salidas completas del cuaderno
+    st.subheader("Salidas del Sistema")
+    c_izq, c_der = st.columns(2)
+    with c_izq:
+        st.markdown("**Estadísticas de tiempos**")
+        txt_est, _ = capturar_salida(solicitudes.estadisticas_tiempos, dic_solicitudes)
+        st.code(txt_est)
+
+        st.markdown("**Primeras 5 solicitudes (valor por defecto)**")
+        txt_sol, _ = capturar_salida(solicitudes.mostrar_solicitudes, dic_solicitudes, dic_servicios, contratos_eval)
+        st.code(txt_sol)
+
+        st.markdown("**Evaluación SLA — primeras 10 (valor por defecto)**")
+        txt_sla, _ = capturar_salida(sla.mostrar_resultado_sla, dic_resultado_sla)
+        st.code(txt_sla)
+
+    with c_der:
+        st.markdown("**Cumplimiento por cliente**")
+        txt_cli, _ = capturar_salida(sla.mostrar_cumplimiento_por_cliente, dic_indicadores_cliente, contratos_eval)
+        st.code(txt_cli)
+
+        st.markdown("**Reporte final de gestión de servicios**")
+        st.code(texto_reporte)
+
+with tab2:
+    # 2a) Límites del número de solicitudes
+    st.subheader("2a) Límites del número de solicitudes")
+    salida_2a = ""
+    for n_prueba in [59, 60, 80, 81]:
+        txt, resultado = capturar_salida(solicitudes.simular_solicitudes, n_prueba, dic_servicios, dic_contratos)
+        salida_2a += f"{txt}n = {n_prueba} -> solicitudes generadas: {len(resultado)}\n"
+    st.code(salida_2a)
+
+    # 2b) Tiempos exactamente iguales al máximo del contrato C001 (3 h respuesta, 12 h solución)
+    st.subheader("2b) Tiempos exactamente iguales al máximo del contrato C001 (3 h respuesta, 12 h solución)")
+    prueba = {
+        "REQ901": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 3, "tiempo_solucion": 12},
+        "REQ902": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 4, "tiempo_solucion": 12},
+        "REQ903": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 3, "tiempo_solucion": 13},
+        "REQ904": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 4, "tiempo_solucion": 13}
+    }
+    txt_2b, _ = capturar_salida(sla.mostrar_resultado_sla, sla.evaluar_sla_por_solicitud(prueba, dic_contratos))
+    st.code(txt_2b)
+
+    # 2c) Cliente nuevo sin solicitudes (no debe producirse división entre cero)
+    st.subheader("2c) Cliente nuevo sin solicitudes (no debe producirse división entre cero)")
+    contratos_con_nuevo = {}
+    for cod in dic_contratos:
+        contratos_con_nuevo[cod] = dict(dic_contratos[cod])   # copia de cada contrato
+    contratos_con_nuevo["C006"] = {
+        "cliente": "Cliente 6 - Nuevo",
+        "max_respuesta_horas": 4,
+        "max_solucion_horas": 16,
+        "meta_cumplimiento": 0.85
+    }
+    ind = sla.calcular_cumplimiento_por_cliente(dic_solicitudes, dic_resultado_sla, contratos_con_nuevo)
+    st.code(f"C006: {ind['C006']}")
