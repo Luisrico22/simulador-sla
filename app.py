@@ -26,35 +26,80 @@ def capturar_salida(func, *args, **kwargs):
         retorno = func(*args, **kwargs)
     return buffer.getvalue(), retorno
 
-# Barra lateral de configuración
+# Barra lateral con selector explícito de los 3 escenarios
+st.sidebar.header("Selección de Escenario")
+escenario = st.sidebar.radio(
+    "Elija el escenario a ejecutar:",
+    [
+        "Escenario 1 — Caso normal",
+        "Escenario 2 — Casos límite",
+        "Escenario 3 — Caso crítico (-1 h respuesta)"
+    ]
+)
+
+st.sidebar.divider()
 st.sidebar.header("Parámetros de Simulación")
 n = st.sidebar.slider("Ingrese el número de solicitudes a simular (60 a 80):", min_value=60, max_value=80, value=70)
 semilla = st.sidebar.number_input("Semilla fija para que la prueba sea reproducible:", value=2026, step=1)
-escenario_critico = st.sidebar.checkbox("Escenario 3 — Caso crítico: contratos más exigentes (-1 h respuesta)")
 
 # Ejecución base con semilla fija
 random.seed(int(semilla))   # semilla fija para que la prueba sea reproducible
 dic_solicitudes = solicitudes.simular_solicitudes(n, dic_servicios, dic_contratos)
 
-# Configuración de contratos según escenario normal o exigente
-contratos_eval = {}
-for cod in dic_contratos:
-    contratos_eval[cod] = dict(dic_contratos[cod])   # copia de cada contrato
-    if escenario_critico:
-        contratos_eval[cod]["max_respuesta_horas"] -= 1
+if escenario == "Escenario 2 — Casos límite":
+    st.header("Escenario 2 — Casos límite")
 
-dic_resultado_sla = sla.evaluar_sla_por_solicitud(dic_solicitudes, contratos_eval)
-dic_indicadores_cliente = sla.calcular_cumplimiento_por_cliente(dic_solicitudes, dic_resultado_sla, contratos_eval)
-texto_reporte, resumen = capturar_salida(
-    reporte.reporte_gestion, dic_solicitudes, dic_resultado_sla, contratos_eval, dic_servicios
-)
+    # 2a) Límites del número de solicitudes
+    st.subheader("2a) Límites del número de solicitudes")
+    salida_2a = ""
+    for n_prueba in [59, 60, 80, 81]:
+        txt, resultado = capturar_salida(solicitudes.simular_solicitudes, n_prueba, dic_servicios, dic_contratos)
+        salida_2a += f"{txt}n = {n_prueba} -> solicitudes generadas: {len(resultado)}\n"
+    st.code(salida_2a)
 
-tab1, tab2 = st.tabs([
-    "Escenario 1 y 3 — Simulación, Reportes y Gráficos",
-    "Escenario 2 — Casos límite"
-])
+    # 2b) Tiempos exactamente iguales al máximo del contrato C001 (3 h respuesta, 12 h solución)
+    st.subheader("2b) Tiempos exactamente iguales al máximo del contrato C001 (3 h respuesta, 12 h solución)")
+    prueba = {
+        "REQ901": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 3, "tiempo_solucion": 12},
+        "REQ902": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 4, "tiempo_solucion": 12},
+        "REQ903": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 3, "tiempo_solucion": 13},
+        "REQ904": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 4, "tiempo_solucion": 13}
+    }
+    txt_2b, _ = capturar_salida(sla.mostrar_resultado_sla, sla.evaluar_sla_por_solicitud(prueba, dic_contratos))
+    st.code(txt_2b)
 
-with tab1:
+    # 2c) Cliente nuevo sin solicitudes (no debe producirse división entre cero)
+    st.subheader("2c) Cliente nuevo sin solicitudes (no debe producirse división entre cero)")
+    dic_resultado_base = sla.evaluar_sla_por_solicitud(dic_solicitudes, dic_contratos)
+    contratos_con_nuevo = {}
+    for cod in dic_contratos:
+        contratos_con_nuevo[cod] = dict(dic_contratos[cod])   # copia de cada contrato
+    contratos_con_nuevo["C006"] = {
+        "cliente": "Cliente 6 - Nuevo",
+        "max_respuesta_horas": 4,
+        "max_solucion_horas": 16,
+        "meta_cumplimiento": 0.85
+    }
+    ind = sla.calcular_cumplimiento_por_cliente(dic_solicitudes, dic_resultado_base, contratos_con_nuevo)
+    st.code(f"C006: {ind['C006']}")
+
+else:
+    # Configuración de contratos según Escenario 1 (normal) o Escenario 3 (exigente)
+    es_critico = (escenario == "Escenario 3 — Caso crítico (-1 h respuesta)")
+    st.header(escenario)
+
+    contratos_eval = {}
+    for cod in dic_contratos:
+        contratos_eval[cod] = dict(dic_contratos[cod])   # copia de cada contrato
+        if es_critico:
+            contratos_eval[cod]["max_respuesta_horas"] -= 1
+
+    dic_resultado_sla = sla.evaluar_sla_por_solicitud(dic_solicitudes, contratos_eval)
+    dic_indicadores_cliente = sla.calcular_cumplimiento_por_cliente(dic_solicitudes, dic_resultado_sla, contratos_eval)
+    texto_reporte, resumen = capturar_salida(
+        reporte.reporte_gestion, dic_solicitudes, dic_resultado_sla, contratos_eval, dic_servicios
+    )
+
     # Resumen general
     cumplidas_total = sum(info["cumplidas"] for info in dic_indicadores_cliente.values())
     pct_general = (cumplidas_total / n) * 100
@@ -132,37 +177,3 @@ with tab1:
 
         st.markdown("**Reporte final de gestión de servicios**")
         st.code(texto_reporte)
-
-with tab2:
-    # 2a) Límites del número de solicitudes
-    st.subheader("2a) Límites del número de solicitudes")
-    salida_2a = ""
-    for n_prueba in [59, 60, 80, 81]:
-        txt, resultado = capturar_salida(solicitudes.simular_solicitudes, n_prueba, dic_servicios, dic_contratos)
-        salida_2a += f"{txt}n = {n_prueba} -> solicitudes generadas: {len(resultado)}\n"
-    st.code(salida_2a)
-
-    # 2b) Tiempos exactamente iguales al máximo del contrato C001 (3 h respuesta, 12 h solución)
-    st.subheader("2b) Tiempos exactamente iguales al máximo del contrato C001 (3 h respuesta, 12 h solución)")
-    prueba = {
-        "REQ901": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 3, "tiempo_solucion": 12},
-        "REQ902": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 4, "tiempo_solucion": 12},
-        "REQ903": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 3, "tiempo_solucion": 13},
-        "REQ904": {"cliente": "C001", "servicio": "S001", "tiempo_respuesta": 4, "tiempo_solucion": 13}
-    }
-    txt_2b, _ = capturar_salida(sla.mostrar_resultado_sla, sla.evaluar_sla_por_solicitud(prueba, dic_contratos))
-    st.code(txt_2b)
-
-    # 2c) Cliente nuevo sin solicitudes (no debe producirse división entre cero)
-    st.subheader("2c) Cliente nuevo sin solicitudes (no debe producirse división entre cero)")
-    contratos_con_nuevo = {}
-    for cod in dic_contratos:
-        contratos_con_nuevo[cod] = dict(dic_contratos[cod])   # copia de cada contrato
-    contratos_con_nuevo["C006"] = {
-        "cliente": "Cliente 6 - Nuevo",
-        "max_respuesta_horas": 4,
-        "max_solucion_horas": 16,
-        "meta_cumplimiento": 0.85
-    }
-    ind = sla.calcular_cumplimiento_por_cliente(dic_solicitudes, dic_resultado_sla, contratos_con_nuevo)
-    st.code(f"C006: {ind['C006']}")
